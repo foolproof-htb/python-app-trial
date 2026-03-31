@@ -1,0 +1,102 @@
+name: Daily Bug Review
+
+# 定期的にmainブランチのコードを分析し、潜在的なバグを特定してGitHubイシューを作成するワークフロー
+on:
+  # 以下にcronスケジュールを設定することで、毎日定期的に実行される
+  # schedule:
+  #   - cron: '0 1 * * *'  # 毎日 JST 10:00
+  workflow_dispatch:
+
+jobs:
+  bug-review:
+    runs-on: ubuntu-latest
+    # GitHub CLIを使用してイシューを作成するための権限設定
+    permissions:
+      contents: read
+      issues: write
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      # Claude Codeを使用してコードを分析し、潜在的なバグを特定してGitHubイシューを作成するステップ
+      - name: Analyze with Claude Code
+        # AnthropicのClaude Code Actionを使用
+        uses: anthropics/claude-code-action@beta
+        # GitHub CLIを使用してイシューを作成するための環境変数と入力パラメータを設定
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_STEP_SUMMARY: /dev/null
+        with:
+          # 事前にGitHubリポジトリのSecretsにANOTHROPIC_API_KEYを設定しておく
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          # Claude Codeが自律的にコードを分析し、必要に応じてツールを使用して情報を収集しながら問題を特定する
+          mode: agent
+          allowed_tools: "Bash,Glob,Grep,LS,Read"
+          # プロンプト
+          direct_prompt: |
+            mainブランチのコード全体を精査し、バグが発生しうる箇所を特定してください。
+            調査・分析の途中経過は出力しないでください。最終結果のみ出力してください。
+
+            ## 精査対象
+
+            以下のファイルをすべて読んで確認してください。
+
+            - main.py - ルーティング、DBアクセス、バリデーション、エラーハンドリング
+            - templates/index.html - XSS、フォームの入力値エスケープ、CSRF対策の有無
+
+            ## 確認ポイント
+
+            - 入力バリデーション漏れ（空文字、長さ制限、型チェックなど）
+            - SQLインジェクションの可能性（生クエリの使用有無）
+            - XSSの可能性（テンプレートでのエスケープ漏れ）
+            - CSRF対策の欠如
+            - エラーハンドリング漏れ（存在しないIDへのアクセスなど）
+            - DBコネクションの適切なクローズ処理
+            - 機密情報のハードコード（SECRET_KEY など）
+
+            ## 問題が見つかった場合
+
+            まず `gh issue list --state open` で既存のオープンイシューを確認してください。
+            特定した問題と同じ内容のイシューが既に存在する場合は、新規作成せずスキップしてください。
+
+            新規の問題のみ `gh issue create --label claude` でGitHubイシューを作成してください。
+            問題が複数ある場合は1件ずつ別のイシューとして作成してください。
+
+            イシューの形式:
+            - タイトル: 問題を端的に（例: "タスク作成時に空文字のバリデーションがない"）
+            - 本文:
+              ## 対象箇所
+              ファイル名と行番号
+
+              ## 問題の説明
+              何が問題か
+
+              ## 想定される影響
+              どのような不具合・障害が起きうるか
+
+              ## 対処方法
+              修正の提案
+
+            問題が見つからない場合はイシューを作成しないでください。
+
+            すべての処理が完了したら、作成したイシューの一覧（タイトルとURL）のみを出力してください。
+            問題がなければ「指摘事項なし」とだけ出力してください。
+
+            最後に、以下の形式で /tmp/result.md にも同じ内容を書き出してください（Bashツールを使用）:
+            - 作成したイシューがある場合: 各イシューをタイトルとURLのリスト形式で
+            - 問題がない場合: 「指摘事項なし」
+
+      # 結果をGitHub Actionsのステップサマリーに書き出す
+      - name: Write summary
+        if: always()
+        run: |
+          echo '## レビュー結果' >> $GITHUB_STEP_SUMMARY
+          if [ -f /tmp/result.md ]; then
+            cat /tmp/result.md >> $GITHUB_STEP_SUMMARY
+          else
+            echo '（結果ファイルが見つかりませんでした）' >> $GITHUB_STEP_SUMMARY
+          fi
