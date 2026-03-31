@@ -1,0 +1,139 @@
+name: Claude Auto-Implement
+
+on:
+  issue_comment:
+    types: [created]
+
+jobs:
+  implement:
+    # GitHub Issueに対するコメントが新規作成されたときにトリガーされる。
+    # ただし、コメントがPRに対するものでなく、コメントの内容に '@claude implement' が含まれていることが条件。
+    if: |
+      github.event.issue.pull_request == null &&
+      contains(github.event.comment.body, '@claude implement')
+    runs-on: ubuntu-latest
+    # GitHub CLIを使用してPRやイシューを操作するための権限設定
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      # ブランチの作成と切り替え
+      - name: Create feature branch
+        id: branch
+        run: |
+          BRANCH="claude/issue-${{ github.event.issue.number }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          echo "name=$BRANCH" >> "$GITHUB_OUTPUT"
+
+      # Python環境のセットアップとClaude Codeのインストール
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+
+      - name: Install dependencies
+        run: uv sync --dev
+
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+
+      # Claude Codeを使用してGitHub Issueの内容をコードで実装
+      - name: Implement with Claude Code
+        # AnthropicのClaude Code CLIを直接使用
+        # --permission-mode auto -> 各アクションの実行前にバックグラウンドで審査
+        # --allowedTools -> Claude Codeが実装のために使用できるツールを指定
+        # --print -> 非インタラクティブモードで実行し、結果をstdoutに出力
+        run: |
+          claude --permission-mode auto \
+            --allowedTools "Bash,Edit,MultiEdit,Glob,Grep,LS,Read,Write" \
+            --print "$CLAUDE_PROMPT"
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_PROMPT: |
+            以下のGitHub Issueの内容をコードで実装してください。
+
+            ## Issue #${{ github.event.issue.number }}: ${{ github.event.issue.title }}
+
+            ${{ github.event.issue.body }}
+
+            ## 実装の手順
+
+            1. 関連するファイルを Read ツールで読んで現状を把握する
+            2. 問題を修正するコードを Edit/Write ツールで実際に書く（必ずファイルを変更すること）
+            3. テストファイルが存在する場合は `uv run pytest` でテストを実行し、すべて通ることを確認する
+            4. `uv run ruff check .` でlintチェックし、エラーがあれば `uv run ruff check --fix .` で修正する
+
+            ## 注意事項
+            - メインアプリは app.py、テンプレートは templates/ 以下にある
+            - コードの変更なしに完了としないでください。必ず app.py や templates/ 以下のファイルを編集すること
+            - テストが存在しない場合は tests/ ディレクトリに pytest テストを追加してください
+            - SQLite のDBファイル (todo.db) は変更しないでください
+
+      # コードの変更をコミットしてプッシュ
+      - name: Commit changes
+        id: commit
+        run: |
+          git add -A
+          if git diff --staged --quiet; then
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          else
+            git commit -m "feat: ${{ github.event.issue.title }}
+
+            Closes #${{ github.event.issue.number }}"
+            git push -u origin "${{ steps.branch.outputs.name }}" --force-with-lease
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # 変更があった場合にPRを作成し、IssueにコメントでPRのURLを通知
+      - name: Create PR
+        if: steps.commit.outputs.has_changes == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          BRANCH_NAME: ${{ steps.branch.outputs.name }}
+        run: |
+          {
+            echo "## 関連 Issue"
+            echo ""
+            echo "Closes #${ISSUE_NUMBER}"
+            echo ""
+            echo "## 問題"
+            echo ""
+            echo "${ISSUE_BODY}"
+            echo ""
+            echo "## 原因"
+            echo ""
+            echo "（Claude が実装時に特定した根本原因をここに記載）"
+            echo ""
+            echo "## 対応内容"
+            echo ""
+            echo "（変更したファイル・実装方針の概要をここに記載）"
+            echo ""
+            echo "## レビューのポイント"
+            echo ""
+            echo "- ロジックの正確性"
+            echo "- バリデーション・エラー処理の漏れ"
+            echo "- テストカバレッジ"
+          } > /tmp/pr_body.md
+          PR_URL=$(gh pr create \
+            --title "${ISSUE_TITLE}" \
+            --body-file /tmp/pr_body.md \
+            --base main \
+            --head "${BRANCH_NAME}")
+          gh issue comment "${ISSUE_NUMBER}" \
+            --body "実装が完了しました。PRを作成しました: ${PR_URL}"
