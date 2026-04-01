@@ -48,6 +48,7 @@
 
     <!-- 追加 -->
     <form class="add-form" action="/create" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="text" name="title" placeholder="新しいタスクを入力..." required autofocus>
       <button type="submit">追加</button>
     </form>
@@ -60,6 +61,7 @@
 
         <!-- 完了トグル -->
         <form class="toggle-form" action="/toggle/{{ todo.id }}" method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" title="完了/未完了"></button>
         </form>
 
@@ -67,6 +69,7 @@
         <div class="title-area">
           <span class="title-text" onclick="startEdit({{ todo.id }})">{{ todo.title }}</span>
           <form class="edit-form" id="edit-{{ todo.id }}" action="/update/{{ todo.id }}" method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="text" name="title" value="{{ todo.title }}">
             <button type="submit" class="btn-save">保存</button>
             <button type="button" class="btn-cancel" onclick="cancelEdit({{ todo.id }})">キャンセル</button>
@@ -75,6 +78,7 @@
 
         <!-- 削除 -->
         <form class="delete-form" action="/delete/{{ todo.id }}" method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" title="削除">&#x2715;</button>
         </form>
 

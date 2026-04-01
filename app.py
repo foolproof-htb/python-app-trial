@@ -1,7 +1,15 @@
+import os
 import sqlite3
+
 from flask import Flask, render_template, request, redirect, url_for
+from flask_wtf.csrf import CSRFProtect
 
 app = Flask(__name__)
+app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", os.urandom(32))
+app.config["WTF_CSRF_ENABLED"] = True
+
+csrf = CSRFProtect(app)
+
 DB = "todo.db"
 
 
